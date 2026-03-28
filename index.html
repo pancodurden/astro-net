@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Avaria Astro-Net - NASA SIMULATOR V11</title>
+    <style>
+        :root { --main-cyan: #aaddff; --neon-red: #ff0055; --neon-green: #00ff88; --panel-bg: rgba(5, 10, 15, 0.75); }
+        body { margin: 0; padding: 0; background-color: #000; color: white; font-family: 'Courier New', Courier, monospace; overflow: hidden; user-select: none; }
+        
+        #graph-container { position: absolute; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; }
+        
+        .panel { position: absolute; background: var(--panel-bg); border: 1px solid #333; backdrop-filter: blur(10px); z-index: 10; padding: 20px; box-shadow: 0 5px 20px rgba(0,0,0,0.8); pointer-events: none; border-radius: 4px; }
+        h2 { margin: 0 0 15px 0; font-size: 14px; color: var(--main-cyan); text-transform: uppercase; letter-spacing: 2px; border-bottom: 1px solid #333; padding-bottom: 5px; }
+        
+        #left-panel { top: 20px; left: 20px; width: 250px; border-top: 2px solid var(--neon-green); }
+        .stat-row { display: flex; justify-content: space-between; margin-bottom: 8px; font-size: 11px; }
+        .label { color: #888; }
+        .value { color: #fff; font-weight: bold; }
+
+        #right-panel { top: 20px; right: 20px; width: 280px; border-top: 2px solid var(--main-cyan); pointer-events: auto; }
+        #target-display { min-height: 150px; }
+        .target-header { font-size: 18px; color: #fff; margin-bottom: 15px; font-weight: bold; text-shadow: 0 0 5px var(--main-cyan); }
+        .data-point { background: rgba(255,255,255,0.05); padding: 8px 10px; margin-bottom: 5px; font-size: 12px; border-left: 2px solid var(--main-cyan); }
+        
+        #loading { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); font-size: 16px; color: var(--main-cyan); z-index: 200; letter-spacing: 4px; text-align: center; }
+
+        #search-container { position: absolute; top: 30px; left: 50%; transform: translateX(-50%); z-index: 20; pointer-events: auto; }
+        #search-bar { width: 350px; padding: 12px 20px; background: rgba(0,0,0,0.8); border: 1px solid #444; border-top: 2px solid var(--neon-red); border-radius: 30px; color: #fff; font-family: 'Courier New', monospace; font-size: 14px; text-align: center; outline: none; box-shadow: 0 0 15px rgba(255,0,85,0.2); transition: all 0.3s ease; }
+        #search-bar:focus { border-color: var(--neon-red); box-shadow: 0 0 25px rgba(255,0,85,0.5); }
+        #search-bar::placeholder { color: #555; letter-spacing: 1px; }
+
+        #timeline-container { position: absolute; bottom: 30px; left: 50%; transform: translateX(-50%); z-index: 20; width: 600px; background: var(--panel-bg); padding: 15px 30px; border-radius: 8px; border: 1px solid #333; border-bottom: 2px solid var(--main-cyan); text-align: center; pointer-events: auto; backdrop-filter: blur(10px); }
+        #year-display { font-size: 18px; color: #fff; font-weight: bold; margin-bottom: 10px; letter-spacing: 3px; text-shadow: 0 0 8px var(--main-cyan); }
+        
+        input[type=range] { -webkit-appearance: none; appearance: none; width: 100%; background: transparent; }
+        input[type=range]:focus { outline: none; }
+        input[type=range]::-webkit-slider-runnable-track { width: 100%; height: 4px; cursor: pointer; background: #333; border-radius: 2px; }
+        input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; height: 18px; width: 8px; border-radius: 2px; background: var(--main-cyan); cursor: pointer; margin-top: -7px; box-shadow: 0 0 10px var(--main-cyan); }
+    </style>
+    <script src="https://unpkg.com/force-graph"></script>
+</head>
+<body>
+
+    <div id="loading">NASA ARCHIVES LOADING...</div>
+
+    <div id="search-container">
+        <input type="text" id="search-bar" placeholder="Cosmic Search (e.g., Kepler)..." autocomplete="off">
+    </div>
+
+    <div id="left-panel" class="panel">
+        <h2>System Telemetry</h2>
+        <div class="stat-row"><span class="label">NEURONS:</span><span class="value" id="node-count">0</span></div>
+        <div class="stat-row"><span class="label">SYNAPSES:</span><span class="value" id="link-count">0</span></div>
+        <div class="stat-row"><span class="label">SIMULATION:</span><span class="value">ACTIVE</span></div>
+        <div class="stat-row"><span class="label">RADAR:</span><span class="value" style="color:var(--neon-green)">AUTO-TRACK</span></div>
+    </div>
+
+    <div id="right-panel" class="panel">
+        <h2>Target Analysis</h2>
+        <div id="target-display">
+            <p style="color:#555; text-align:center; margin-top:40px; font-family: sans-serif; font-size: 12px;">
+                Radar active.<br>Hover over a target to read telemetry...
+            </p>
+        </div>
+    </div>
+
+    <div id="timeline-container">
+        <div id="year-display">DISCOVERY YEAR: 2026</div>
+        <input type="range" id="time-slider" min="1992" max="2026" value="2026">
+    </div>
+
+    <div id="graph-container"></div>
+
+    <script>
+        fetch('astro_graph_data.json')
+            .then(res => {
+                if (!res.ok) throw new Error("Dataset not found. Please ensure you are running a local web server.");
+                return res.json();
+            })
+            .then(gData => {
+                document.getElementById('loading').style.display = 'none';
+
+                // Generate fallback discovery years for nodes missing temporal data
+                gData.nodes.forEach(node => {
+                    if (!node.year) {
+                        let hash = 0;
+                        const idStr = String(node.id); 
+                        for (let i = 0; i < idStr.length; i++) hash = idStr.charCodeAt(i) + ((hash << 5) - hash);
+                        const r = Math.abs(hash) % 100; 
+                        if (r < 5) node.year = 1992 + (r % 10);
+                        else if (r < 20) node.year = 2002 + (r % 10);
+                        else if (r < 70) node.year = 2012 + (r % 5); 
+                        else node.year = 2017 + (r % 10);
+                        if (node.year > 2026) node.year = 2026;
+                    }
+                });
+
+                let hoverNode = null;
+                let searchQuery = "";
+                let currentYear = 2026;
+
+                // Graph Initialization
+                const Graph = ForceGraph()(document.getElementById('graph-container'))
+                    .graphData(gData)
+                    .backgroundColor('#000000') 
+                    .nodeId('id')
+                    .nodeVal(1) 
+                    .nodeRelSize(4) 
+                    
+                    .nodeVisibility(node => node.year <= currentYear)
+                    .linkVisibility(link => {
+                        const sYear = link.source && link.source.year ? link.source.year : 0;
+                        const tYear = link.target && link.target.year ? link.target.year : 0;
+                        return sYear <= currentYear && tYear <= currentYear;
+                    })
+                    
+                    .nodeColor(node => {
+                        if (node === hoverNode) return '#00ff88'; 
+                        if (searchQuery && node.name && String(node.name).toLowerCase().includes(searchQuery)) return '#ff0055'; 
+                        if (searchQuery) return 'rgba(255,255,255,0.05)'; 
+                        return '#ffffff'; 
+                    }) 
+                    
+                    .linkColor(() => 'rgba(170, 221, 255, 0.3)') 
+                    .linkWidth(0.8) 
+                    .warmupTicks(120) 
+                    .cooldownTicks(0) 
+
+                    .onNodeHover(node => {
+                        hoverNode = node || null;
+                        document.getElementById('graph-container').style.cursor = node ? 'crosshair' : 'default';
+                        
+                        Graph.nodeColor(n => {
+                            if (n === hoverNode) return '#00ff88';
+                            if (searchQuery && n.name && String(n.name).toLowerCase().includes(searchQuery)) return '#ff0055';
+                            if (searchQuery) return 'rgba(255,255,255,0.05)';
+                            return '#ffffff';
+                        }); 
+                        
+                        const displayPanel = document.getElementById('target-display');
+                        if (node) {
+                            displayPanel.innerHTML = `
+                                <div class="target-header">${node.name}</div>
+                                <div class="data-point"><span class="label">System:</span> <span class="value" style="color:#fff;">${node.hostname || 'Unknown'}</span></div>
+                                <div class="data-point"><span class="label">Class:</span> <span class="value" style="color:#fff;">${node.group || 'Unknown'}</span></div>
+                                <div class="data-point"><span class="label">Discovered:</span> <span class="value" style="color:#ffaa00;">${node.year}</span></div>
+                                <div class="data-point"><span class="label">Status:</span> <span style="color:var(--neon-green)">AUTO-TRACKING</span></div>
+                            `;
+                        }
+                    })
+                    .onNodeClick(node => {
+                        if (!node) return;
+                        Graph.centerAt(node.x, node.y, 1000);
+                        Graph.zoom(8, 1000); 
+                    });
+
+                // Detached D3 forces to prevent UI locking
+                Graph.d3Force('charge').strength(-20);
+                Graph.d3Force('link').distance(20);
+
+                // Stats Updater
+                function updateStats() {
+                    const visibleNodes = gData.nodes.filter(n => n.year <= currentYear).length;
+                    document.getElementById('node-count').innerText = visibleNodes;
+                    
+                    let visibleLinks = 0;
+                    if (gData.links) {
+                        visibleLinks = gData.links.filter(l => {
+                            const sYear = l.source && l.source.year ? l.source.year : 0;
+                            const tYear = l.target && l.target.year ? l.target.year : 0;
+                            return sYear <= currentYear && tYear <= currentYear;
+                        }).length;
+                    }
+                    document.getElementById('link-count').innerText = visibleLinks;
+                }
+                
+                setTimeout(updateStats, 500); 
+
+                // Timeline Controller
+                document.getElementById('time-slider').addEventListener('input', (e) => {
+                    currentYear = parseInt(e.target.value);
+                    document.getElementById('year-display').innerText = `DISCOVERY YEAR: ${currentYear}`;
+                    updateStats();
+                    
+                    Graph.nodeVisibility(node => node.year <= currentYear);
+                    Graph.linkVisibility(link => {
+                        const sYear = link.source && link.source.year ? link.source.year : 0;
+                        const tYear = link.target && link.target.year ? link.target.year : 0;
+                        return sYear <= currentYear && tYear <= currentYear;
+                    });
+                });
+
+                // Search Engine
+                const searchBar = document.getElementById('search-bar');
+                searchBar.addEventListener('input', (e) => {
+                    searchQuery = e.target.value.toLowerCase().trim();
+                    
+                    Graph.nodeColor(node => {
+                        if (node === hoverNode) return '#00ff88';
+                        if (searchQuery && node.name && String(node.name).toLowerCase().includes(searchQuery)) return '#ff0055';
+                        if (searchQuery) return 'rgba(255,255,255,0.05)';
+                        return '#ffffff';
+                    });
+                });
+
+                searchBar.addEventListener('keydown', (e) => {
+                    if (e.key === 'Enter' && searchQuery) {
+                        const target = gData.nodes.find(n => n.year <= currentYear && n.name && String(n.name).toLowerCase().includes(searchQuery));
+                        if (target) {
+                            Graph.centerAt(target.x, target.y, 1500);
+                            Graph.zoom(10, 1500);
+                            
+                            document.getElementById('target-display').innerHTML = `
+                                <div class="target-header" style="color:var(--neon-red);">${target.name}</div>
+                                <div class="data-point"><span class="label">System:</span> <span class="value" style="color:#fff;">${target.hostname || 'Unknown'}</span></div>
+                                <div class="data-point"><span class="label">Class:</span> <span class="value" style="color:#fff;">${target.group || 'Unknown'}</span></div>
+                                <div class="data-point"><span class="label">Status:</span> <span style="color:var(--neon-red)">TARGET LOCKED</span></div>
+                            `;
+                        }
+                    }
+                });
+
+            })
+            .catch(error => {
+                document.getElementById('loading').innerHTML = `
+                    SYSTEM FAILURE<br><br>
+                    <span style="color:var(--neon-red); font-size:14px;">ERROR: ${error.message}</span>
+                `;
+                console.error("System Error:", error);
+            });
+    </script>
+</body>
+</html>
